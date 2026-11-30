@@ -397,6 +397,12 @@ const embeddingModelParameter = new ssm.StringParameter(
 );
 ```
 
+### Changing the Utility Model
+
+Helper calls run on a smaller model, set by the `BedrockUtilityLLMParameter` construct (`/${id}/BedrockUtilityLLMId`) in `cdk/lib/api-service-stack.ts`. The helper calls are the retrieval query rewrite, intent decomposition for question matching, and the debrief guidance questions and suggested rewrites. The patient answer and debrief grading stay on `BedrockLLMId`.
+
+To change it, update the parameter's `stringValue` (or the SSM parameter itself; the text generation Lambda reads it on cold start), add the new model's `inference-profile/` and `foundation-model/` ARNs to `bedrockPolicyStatement`, and check the request settings in `get_utility_llm()` (`cdk/text_generation/src/helpers/chat.py`). `get_utility_llm()` sends no thinking or effort settings, which suits Claude Haiku 4.5.
+
 > **Warning:** Changing the embedding model invalidates all existing vector embeddings. You must re-ingest all persona documents after changing this value.
 
 ### Current Model Configuration
@@ -404,6 +410,7 @@ const embeddingModelParameter = new ssm.StringParameter(
 | Parameter | Default Value | Purpose |
 |-----------|---------------|---------|
 | `/{id}/PIPT/BedrockLLMId` | `us.anthropic.claude-sonnet-5-5` | Primary chat and debrief LLM (US geo inference profile, called from `ca-central-1`) |
+| `/{id}/BedrockUtilityLLMId` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Helper calls: retrieval query rewrite, intent decomposition, debrief guidance and suggested rewrites |
 | `/{id}/PIPT/EmbeddingModelId` | `cohere.embed-v4:0` | Document and query embeddings |
 | `/{id}/PIPT/TableName` | `DynamoDB-Conversation-Table` | DynamoDB table for conversations |
 

@@ -256,7 +256,7 @@ Embeddings are stored as binary-packed float arrays in DynamoDB. The cache inclu
 |----------|---------|
 | `match_message_to_questions()` | Main key question matching: decompose → embed → compare → tier → persist |
 | `match_submissions()` | Generic DTP/recommendation matcher: batch embed students, greedy assign against cached instructor items |
-| `decompose_message_intents()` | Claude-based intent splitting for multi-part messages |
+| `decompose_message_intents()` | Intent splitting for multi-part messages, on the utility model (`BedrockUtilityLLMId`, Claude Haiku 4.5) |
 | `compute_cosine_similarity()` | Pure math cosine similarity, handles zero-vectors |
 | `greedy_match_assignment()` | One-to-one assignment: sort by score desc, threshold-filter |
 | `are_clinically_contradictory()` | Checks for antonym pairs to prevent false matches |

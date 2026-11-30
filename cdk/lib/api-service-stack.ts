@@ -1390,6 +1390,20 @@ export class ApiServiceStack extends cdk.Stack {
       }
     );
 
+    // Smaller model for helper calls: retrieval query rewrite, intent
+    // decomposition, debrief guidance questions and suggested rewrites.
+    // Haiku 4.5 needs a geo/global inference profile on bedrock-runtime. See
+    // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-4-5.html
+    const bedrockUtilityLLMParameter = new ssm.StringParameter(
+      this,
+      "BedrockUtilityLLMParameter",
+      {
+        parameterName: `/${id}/BedrockUtilityLLMId`,
+        description: "Parameter containing the Bedrock LLM ID for helper tasks",
+        stringValue: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      }
+    );
+
     const embeddingModelParameter = new ssm.StringParameter(
       this,
       "EmbeddingModelParameter",
@@ -1907,6 +1921,7 @@ export class ApiServiceStack extends cdk.Stack {
           RDS_PROXY_ENDPOINT: db.rdsProxyEndpoint,
           REGION: this.region,
           BEDROCK_LLM_PARAM: bedrockLLMParameter.parameterName,
+          BEDROCK_UTILITY_LLM_PARAM: bedrockUtilityLLMParameter.parameterName,
           EMBEDDING_MODEL_PARAM: embeddingModelParameter.parameterName,
           TABLE_NAME_PARAM: tableNameParameter.parameterName,
           BEDROCK_GUARDRAIL_ID: guardrail.attrGuardrailId,
@@ -1968,6 +1983,13 @@ export class ApiServiceStack extends cdk.Stack {
         "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-5-5",
         "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5",
         "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5",
+        // Claude Haiku 4.5 (utility model) — US geo inference profile, same
+        // routing from ca-central-1 as Sonnet above.
+        `arn:aws:bedrock:ca-central-1:${this.account}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0`,
+        "arn:aws:bedrock:ca-central-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
         "arn:aws:bedrock:" +
           this.region +
           "::foundation-model/amazon.titan-embed-text-v2:0",
@@ -2012,6 +2034,7 @@ export class ApiServiceStack extends cdk.Stack {
         actions: ["ssm:GetParameter"],
         resources: [
           bedrockLLMParameter.parameterArn,
+          bedrockUtilityLLMParameter.parameterArn,
           embeddingModelParameter.parameterArn,
           tableNameParameter.parameterArn,
           // Parameter is owned by EcsSocket; referenced by name to avoid a

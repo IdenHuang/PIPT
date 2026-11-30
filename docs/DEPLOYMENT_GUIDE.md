@@ -510,7 +510,7 @@ aws ssm put-parameter ^
 | `/{StackPrefix}/CloudFrontPublicKey` | SSM Parameter (String) | RSA public key (PEM) | Api stack (CloudFront PublicKey resource) |
 | `/{StackPrefix}/voiceAgentArn` | SSM Parameter (String) | `arn:aws:bedrock-agentcore:us-east-1:<ACCOUNT-ID>:runtime/placeholder` (updated post-deployment) | EcsSocket stack |
 
-> **Created for you:** The stacks and pipeline also create SSM parameters you don't need to set by hand, including `/{StackPrefix}/image-tag/<module>` (newest approved image tag per module, written by CI/CD), `/{StackPrefix}/socket-url`, and `/{StackPrefix}-Api/TableName`, `BedrockLLMId`, `EmbeddingModelId` and `BedrockGuardrailId`. Don't delete the `image-tag` parameters: the Lambda functions and ECS task are pinned to the tags they hold.
+> **Created for you:** The stacks and pipeline also create SSM parameters you don't need to set by hand, including `/{StackPrefix}/image-tag/<module>` (newest approved image tag per module, written by CI/CD), `/{StackPrefix}/socket-url`, and `/{StackPrefix}-Api/TableName`, `BedrockLLMId`, `BedrockUtilityLLMId`, `EmbeddingModelId` and `BedrockGuardrailId`. Don't delete the `image-tag` parameters: the Lambda functions and ECS task are pinned to the tags they hold.
 
 ### Step 5: Bootstrap CDK
 
