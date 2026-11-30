@@ -12,7 +12,7 @@ from botocore.exceptions import ClientError
 from langchain_aws import BedrockEmbeddings
 from helpers.cohere_embeddings import CohereBedrockEmbeddings
 
-from helpers.chat import get_bedrock_llm, get_initial_student_query, get_student_query, set_stream_callback_url, get_default_system_prompt
+from helpers.chat import get_bedrock_llm, get_utility_llm, get_initial_student_query, get_student_query, set_stream_callback_url, get_default_system_prompt
 from helpers.seed_prompt import seed_prompt
 from helpers.authz import (
     AuthzDecision,
@@ -70,6 +70,9 @@ RDS_PROXY_ENDPOINT = os.environ["RDS_PROXY_ENDPOINT"]
 # https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.howitworks.html#rds-proxy-security.tls
 DB_SSL_ROOT_CERT = os.environ.get("PGSSLROOTCERT", "/etc/pki/tls/certs/ca-bundle.crt")
 BEDROCK_LLM_PARAM = os.environ["BEDROCK_LLM_PARAM"]
+# Smaller model for helper calls (retrieval query rewrite, intent
+# decomposition, debrief guidance and suggested rewrites).
+BEDROCK_UTILITY_LLM_PARAM = os.environ["BEDROCK_UTILITY_LLM_PARAM"]
 EMBEDDING_MODEL_PARAM = os.environ["EMBEDDING_MODEL_PARAM"]
 TABLE_NAME_PARAM = os.environ["TABLE_NAME_PARAM"]
 APPSYNC_GRAPHQL_URL = os.environ.get("APPSYNC_GRAPHQL_URL", "")
@@ -99,6 +102,7 @@ db_secret_loaded_at = 0.0
 # every deploy, so the cached secret is re-read periodically and on auth failure.
 DB_SECRET_TTL_SECONDS = 300
 BEDROCK_LLM_ID = None
+BEDROCK_UTILITY_LLM_ID = None
 EMBEDDING_MODEL_ID = None
 TABLE_NAME = None
 STREAM_CALLBACK_URL = None
@@ -178,8 +182,9 @@ def _get_stream_nonce(headers):
     return None
 
 def initialize_constants():
-    global BEDROCK_LLM_ID, EMBEDDING_MODEL_ID, TABLE_NAME, embeddings
+    global BEDROCK_LLM_ID, BEDROCK_UTILITY_LLM_ID, EMBEDDING_MODEL_ID, TABLE_NAME, embeddings
     BEDROCK_LLM_ID = get_parameter(BEDROCK_LLM_PARAM, BEDROCK_LLM_ID)
+    BEDROCK_UTILITY_LLM_ID = get_parameter(BEDROCK_UTILITY_LLM_PARAM, BEDROCK_UTILITY_LLM_ID)
     EMBEDDING_MODEL_ID = get_parameter(EMBEDDING_MODEL_PARAM, EMBEDDING_MODEL_ID)
     TABLE_NAME = get_parameter(TABLE_NAME_PARAM, TABLE_NAME)
 
@@ -666,6 +671,7 @@ def handler(event, context):
                 embeddings_model=embeddings,
                 ddb_table_name=TABLE_NAME,
                 trigger=trigger,
+                utility_llm=get_utility_llm(bedrock_llm_id=BEDROCK_UTILITY_LLM_ID),
             )
             return {
                 "statusCode": 200,
@@ -765,7 +771,7 @@ def handler(event, context):
                 message_id=message_id,
                 embeddings_model=embeddings,
                 table_name=TABLE_NAME,
-                bedrock_llm_id=BEDROCK_LLM_ID,
+                bedrock_llm_id=BEDROCK_UTILITY_LLM_ID,
                 key_question_threshold=org_thresholds["key_question_threshold"],
             )
 
@@ -883,7 +889,10 @@ def handler(event, context):
 
             llm = get_bedrock_llm(bedrock_llm_id=BEDROCK_LLM_ID, streaming=False)
 
-            history_aware_retriever = _get_history_aware_retriever(llm, persona_id)
+            # The retrieval query rewrite runs on the utility model.
+            history_aware_retriever = _get_history_aware_retriever(
+                get_utility_llm(bedrock_llm_id=BEDROCK_UTILITY_LLM_ID), persona_id
+            )
 
             response = get_response(
                 query=student_query,
@@ -906,6 +915,7 @@ def handler(event, context):
                 # Playground IDs are "test-..." scratch keys, not chat UUIDs:
                 # never write them to the graded "messages" table.
                 persist_messages=False,
+                utility_llm_id=BEDROCK_UTILITY_LLM_ID,
             )
 
             return {
@@ -1102,7 +1112,11 @@ def handler(event, context):
 
     try:
         logger.info("Creating history-aware retriever.")
-        history_aware_retriever = _get_history_aware_retriever(llm, persona_id)
+        # The retrieval query rewrite runs on the utility model, not the
+        # (possibly streaming) patient-answer model.
+        history_aware_retriever = _get_history_aware_retriever(
+            get_utility_llm(bedrock_llm_id=BEDROCK_UTILITY_LLM_ID), persona_id
+        )
     except Exception as e:
         logger.error(f"Error creating history-aware retriever: {e}")
         return {
@@ -1178,6 +1192,7 @@ def handler(event, context):
             ddb_table_name=TABLE_NAME,
             is_initial_prompt=is_initial_prompt,
             key_question_threshold=org_thresholds["key_question_threshold"],
+            utility_llm_id=BEDROCK_UTILITY_LLM_ID,
         )
     except Exception as e:
         logger.error(f"Error getting response: {e}")

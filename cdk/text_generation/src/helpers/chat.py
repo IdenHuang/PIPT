@@ -175,6 +175,28 @@ def get_bedrock_llm(
     return ChatBedrock(**base_kwargs)
 
 
+def get_utility_llm(bedrock_llm_id: str, streaming: bool = False) -> ChatBedrock:
+    """
+    Retrieve the smaller Bedrock LLM used for helper tasks: the retrieval
+    query rewrite, intent decomposition, debrief guidance questions and
+    suggested rewrites. The model ID comes from the BedrockUtilityLLMId SSM
+    parameter (Claude Haiku 4.5 by default).
+
+    Unlike get_bedrock_llm(), no thinking or effort settings are sent:
+    Claude Haiku 4.5 has extended thinking off by default and does not
+    accept the Sonnet 5.5 "between_tools" thinking type or effort control.
+    See https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-4-5.html
+    """
+    # Same routing as get_bedrock_llm(): from ca-central-1 the us. geo
+    # inference profile routes to ca-central-1, us-east-1, us-east-2 and
+    # us-west-2.
+    return ChatBedrock(
+        model_id=bedrock_llm_id,
+        streaming=streaming,
+        region_name='ca-central-1',
+    )
+
+
 def apply_text_guardrail(text: str, source: str) -> tuple:
     """Screen text through Bedrock Guardrails using the ApplyGuardrail API.
 
@@ -343,9 +365,12 @@ def get_response(
     is_initial_prompt: bool = False,
     key_question_threshold: float = DEFAULT_MATCH_THRESHOLD,
     persist_messages: bool = True,
+    utility_llm_id: str = "",
 ) -> dict:
     """
     Generates a response to a query using the LLM and a history-aware retriever for context.
+    utility_llm_id is the BedrockUtilityLLMId model, used for intent
+    decomposition during question matching.
 
     persist_messages=False skips the PostgreSQL "messages" writes (and the
     question matching that depends on them). The Prompt Playground uses this:
@@ -386,7 +411,7 @@ def get_response(
                 message_id=student_message_id,
                 embeddings_model=embeddings_model,
                 table_name=ddb_table_name,
-                bedrock_llm_id=llm.model_id if hasattr(llm, 'model_id') else "",
+                bedrock_llm_id=utility_llm_id,
                 key_question_threshold=key_question_threshold,
             )
     
@@ -490,7 +515,7 @@ Use the documents provided as your knowledge base. Be subtle and realistic — s
                 embeddings_model=embeddings_model,
                 ddb_table_name=ddb_table_name,
                 is_initial_prompt=is_initial_prompt,
-                bedrock_llm_id=llm.model_id if hasattr(llm, 'model_id') else "",
+                bedrock_llm_id=utility_llm_id,
                 key_question_threshold=key_question_threshold,
                 persist_messages=persist_messages,
             )
@@ -2520,8 +2545,8 @@ def compute_cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 
 
 def decompose_message_intents(message_content: str, bedrock_llm_id: str) -> list[str]:
-    """Use the same LLM used for text generation to decompose a student
-    message into individual clinical intents/questions.
+    """Use the utility LLM (bedrock_llm_id is the BedrockUtilityLLMId value)
+    to decompose a student message into individual clinical intents/questions.
 
     If the message is short or contains a single intent, returns it as-is
     in a single-element list. This avoids unnecessary LLM calls for simple
@@ -2535,7 +2560,7 @@ def decompose_message_intents(message_content: str, bedrock_llm_id: str) -> list
         return [message_content]
 
     try:
-        llm = get_bedrock_llm(bedrock_llm_id=bedrock_llm_id, streaming=False)
+        llm = get_utility_llm(bedrock_llm_id=bedrock_llm_id, streaming=False)
 
         from langchain_core.messages import HumanMessage
 
@@ -4401,6 +4426,7 @@ def generate_debrief(
     embeddings_model=None,
     ddb_table_name: str = None,
     trigger: str | None = None,
+    utility_llm: ChatBedrock | None = None,
 ) -> dict:
     """Generate the chat's debrief at most once (see _run_debrief_grader).
     The grading scope (patient_mode) is derived here from the group's
@@ -4461,6 +4487,7 @@ def generate_debrief(
             embeddings_model=embeddings_model,
             ddb_table_name=ddb_table_name,
             patient_mode=patient_mode,
+            utility_llm=utility_llm,
         )
     except DebriefAlreadySaved:
         # Another run stored this chat's debrief first. Its result stands.
@@ -4481,9 +4508,12 @@ def _run_debrief_grader(
     embeddings_model=None,
     ddb_table_name: str = None,
     patient_mode: str = "interview_practice",
+    utility_llm: ChatBedrock | None = None,
 ) -> dict:
     """
     Orchestrates the full debrief generation flow:
+    utility_llm (the BedrockUtilityLLMId model) writes the suggested rewrites
+    and guidance questions; llm does the grading. Falls back to llm if unset.
     1. Fetch transcript, recommendation, key questions, student_id
     2. Check for tagged messages — if present, use enhanced prompt; otherwise fall back to full transcript
     3. Build prompt and call LLM
@@ -4783,11 +4813,15 @@ def _run_debrief_grader(
                 tracker.record("fetch_submissions_setup", f"error: {type(e).__name__}", "score_may_be_affected")
                 submissions = None
 
+        # Suggested rewrites and guidance questions run on the smaller
+        # utility model; grading stays on llm.
+        helper_llm = utility_llm or llm
+
         # --- Parallel execution ---
         with ThreadPoolExecutor(max_workers=8) as executor:
             # Independent tasks — all start immediately
             summary_future = executor.submit(_invoke_llm_json, summary_prompt)
-            rewrites_future = executor.submit(generate_batch_rewrites, rewrite_candidates_with_question_info, llm)
+            rewrites_future = executor.submit(generate_batch_rewrites, rewrite_candidates_with_question_info, helper_llm)
 
             # DTP/Rec matching (only for full_assessment with valid submissions)
             dtp_future = None
@@ -4870,15 +4904,15 @@ def _run_debrief_grader(
             patient_context = f"{transcript[0]['content'][:200] if transcript else ''}"
             if questions_missed:
                 guidance_kq_future = executor.submit(
-                    generate_guidance_questions, "key_questions", questions_missed, patient_context, llm, tracker=tracker
+                    generate_guidance_questions, "key_questions", questions_missed, patient_context, helper_llm, tracker=tracker
                 )
             if dtp_comparison and dtp_comparison.get("missed"):
                 guidance_dtp_future = executor.submit(
-                    generate_guidance_questions, "dtps", dtp_comparison["missed"], patient_context, llm, tracker=tracker
+                    generate_guidance_questions, "dtps", dtp_comparison["missed"], patient_context, helper_llm, tracker=tracker
                 )
             if rec_comparison and rec_comparison.get("missed"):
                 guidance_rec_future = executor.submit(
-                    generate_guidance_questions, "recommendations", rec_comparison["missed"], patient_context, llm, tracker=tracker
+                    generate_guidance_questions, "recommendations", rec_comparison["missed"], patient_context, helper_llm, tracker=tracker
                 )
 
             # Collect dependent results
