@@ -16,6 +16,10 @@ from langchain_core.embeddings import Embeddings
 
 logger = logging.getLogger(__name__)
 
+# Cohere Embed accepts at most 96 texts per request.
+# https://docs.cohere.com/reference/embed
+MAX_TEXTS_PER_REQUEST = 96
+
 
 class CohereBedrockEmbeddings(Embeddings):
     """Thin wrapper around Bedrock's invoke_model for Cohere Embed v4.
@@ -39,6 +43,20 @@ class CohereBedrockEmbeddings(Embeddings):
         return self._embed(texts, input_type="search_document")
 
     def _embed(self, texts: list[str], input_type: str) -> list[list[float]]:
+        """Embed texts, splitting into requests of at most MAX_TEXTS_PER_REQUEST.
+
+        Callers such as SemanticChunker (one call per page) and LangChain's
+        index() (batches of 100) can pass more texts than Cohere accepts in
+        one request. Results are returned in input order.
+        """
+        embeddings: list[list[float]] = []
+        for start in range(0, len(texts), MAX_TEXTS_PER_REQUEST):
+            embeddings.extend(
+                self._embed_batch(texts[start:start + MAX_TEXTS_PER_REQUEST], input_type)
+            )
+        return embeddings
+
+    def _embed_batch(self, texts: list[str], input_type: str) -> list[list[float]]:
         """Call Bedrock invoke_model with Cohere Embed v4 request format."""
         body = json.dumps({
             "texts": texts,
@@ -59,5 +77,10 @@ class CohereBedrockEmbeddings(Embeddings):
         if not embeddings:
             logger.error(f"Cohere Embed v4 returned no embeddings. Response keys: {list(result.keys())}")
             raise ValueError("Cohere Embed v4 returned empty embeddings")
+
+        if len(embeddings) != len(texts):
+            raise ValueError(
+                f"Cohere Embed v4 returned {len(embeddings)} embeddings for {len(texts)} texts"
+            )
 
         return embeddings
