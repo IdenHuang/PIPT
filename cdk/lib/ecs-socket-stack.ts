@@ -89,7 +89,7 @@ export class EcsSocketStack extends Stack {
               resources: [
                 // Same models/inference profiles as the textGen Lambda role
                 // (cdk/lib/api-service-stack.ts, bedrockPolicyStatement).
-                `arn:aws:bedrock:ca-central-1:${this.account}:infix(voice): Remove dead diagnosis checkference-profile/us.anthropic.claude-sonnet-5-5`,
+                `arn:aws:bedrock:ca-central-1:${this.account}:inference-profile/us.anthropic.claude-sonnet-5-5`,
                 "arn:aws:bedrock:ca-central-1::foundation-model/anthropic.claude-sonnet-5-5",
                 "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-5-5",
                 "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5",
