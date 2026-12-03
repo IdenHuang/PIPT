@@ -12,6 +12,8 @@ import importlib.util
 import io
 import json
 import os
+import sys
+import types
 
 import pytest
 
@@ -22,7 +24,16 @@ _COPIES = {
 }
 
 
-def _load(name):
+def _load(name, monkeypatch):
+    # The CI test stage does not install LangChain, so stub the one import the
+    # wrapper needs (its Embeddings base class), as the other suites here do.
+    core = types.ModuleType("langchain_core")
+    core.__path__ = []
+    embeddings = types.ModuleType("langchain_core.embeddings")
+    embeddings.Embeddings = type("Embeddings", (), {})
+    monkeypatch.setitem(sys.modules, "langchain_core", core)
+    monkeypatch.setitem(sys.modules, "langchain_core.embeddings", embeddings)
+
     spec = importlib.util.spec_from_file_location(f"cohere_embeddings_{name}", _COPIES[name])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -49,8 +60,8 @@ class FakeBedrockClient:
 
 
 @pytest.fixture(params=sorted(_COPIES))
-def module(request):
-    return _load(request.param)
+def module(request, monkeypatch):
+    return _load(request.param, monkeypatch)
 
 
 def _embeddings(module, client):
@@ -100,8 +111,8 @@ def test_count_mismatch_raises(module):
         _embeddings(module, client).embed_documents([str(i) for i in range(96)])
 
 
-def test_text_generation_embed_symmetric_splits():
-    module = _load("text_generation")
+def test_text_generation_embed_symmetric_splits(monkeypatch):
+    module = _load("text_generation", monkeypatch)
     client = FakeBedrockClient()
 
     result = _embeddings(module, client).embed_symmetric([str(i) for i in range(150)])
