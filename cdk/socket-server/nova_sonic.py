@@ -70,8 +70,6 @@ import uuid
 from datetime import datetime
 import logging
 import requests
-from langchain_aws import BedrockEmbeddings
-from langchain_community.vectorstores import PGVector
 # Set up basic logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger()
@@ -870,69 +868,6 @@ VOICE MODE OVERRIDE (IMPORTANT):
                     pass
                     # print(f"🔍 DEBUG: Empty USER text, skipping empathy", flush=True)
                     # logger.info(f"🧠 Empty user text, skipping empathy evaluation")
-                    # Inline diagnosis evaluation
-                    if self.llm_completion:
-                        try:
-                            bedrock_client = boto3.client("bedrock-runtime", region_name=self.deployment_region)
-                            # Get answer key documents from vectorstore
-                            try:
-                                # Get DB credentials from environment
-                                db_secret_name = os.getenv("SM_DB_CREDENTIALS")
-                                rds_endpoint = os.getenv("RDS_PROXY_ENDPOINT")
-                                
-                                if db_secret_name and rds_endpoint:
-                                    secrets_client = boto3.client('secretsmanager')
-                                    secret_response = secrets_client.get_secret_value(SecretId=db_secret_name)
-                                    secret = json.loads(secret_response['SecretString'])
-                                    
-                                    # Create embeddings
-                                    embeddings = BedrockEmbeddings(model_id="amazon.titan-embed-text-v2:0", client=bedrock_client)
-                                    
-                                    # Connect to vectorstore
-                                    connection_string = (
-                                        f"postgresql://{secret['username']}:{secret['password']}@{rds_endpoint}:{secret['port']}/{secret['dbname']}"
-                                        f"?sslmode=verify-full&sslrootcert={DB_SSL_ROOT_CERT}"
-                                    )
-                                    vectorstore = PGVector(embedding_function=embeddings, collection_name=self.patient_id or 'default', connection_string=connection_string)
-                                    
-                                    # Search for relevant documents
-                                    docs = vectorstore.similarity_search(text, k=3)
-                                    doc_content = "\n".join([doc.page_content for doc in docs])
-                                    
-                                    prompt = f"""You are to answer the following question, and you MUST answer only one word which is either 'True' or 'False' with that exact wording, no extra words, only one of those. INFORMATION FOR THE QUESTION TO ANSWER: Has this interaction reached a natural conclusion?"""
-                                else:
-                                    prompt = f"""You are to answer the following question, and you MUST answer only one word which is either 'True' or 'False' with that exact wording, no extra words, only one of those. INFORMATION FOR THE QUESTION TO ANSWER: Has this interaction reached a natural conclusion?"""
-                            except Exception as vec_error:
-                                logger.error(f"Vectorstore query failed: {vec_error}")
-                                prompt = f"""You are to answer the following question, and you MUST answer only one word which is either 'True' or 'False' with that exact wording, no extra words, only one of those. INFORMATION FOR THE QUESTION TO ANSWER: Has this interaction reached a natural conclusion?"""
-                            body = {"messages": [{"role": "user", "content": [{"text": prompt}]}], "inferenceConfig": {"temperature": 0.1}}
-                            response = bedrock_client.invoke_model(modelId="amazon.nova-lite-v1:0", contentType="application/json", accept="application/json", body=json.dumps(body))
-                            result = json.loads(response["body"].read())
-                            verdict_text = result["output"]["message"]["content"][0]["text"].strip()
-                            print(f"🩺 Diagnosis verdict: {verdict_text}", flush=True)
-                            if verdict_text.lower() == "true":
-                                print(json.dumps({"type": "diagnosis_verdict", "verdict": True}), flush=True)
-                                # Send completion message to Nova Sonic
-                                completion_msg = "SESSION COMPLETED. I really appreciate that you have taken the time to chat. Goodbye."
-                                print(json.dumps({"type": "text", "text": completion_msg}), flush=True)
-                        except Exception as e:
-                            logger.error(f"Diagnosis evaluation failed: {e}")
-                            # Fallback to us-east-1 for Nova models if deployment region fails
-                            if self.deployment_region != 'us-east-1':
-                                try:
-                                    logger.info(f"Retrying diagnosis evaluation with us-east-1 fallback")
-                                    bedrock_client = boto3.client("bedrock-runtime", region_name="us-east-1")
-                                    body = {"messages": [{"role": "user", "content": [{"text": prompt}]}], "inferenceConfig": {"temperature": 0.1}}
-                                    response = bedrock_client.invoke_model(modelId="amazon.nova-lite-v1:0", contentType="application/json", accept="application/json", body=json.dumps(body))
-                                    result = json.loads(response["body"].read())
-                                    verdict_text = result["output"]["message"]["content"][0]["text"].strip()
-                                    if verdict_text.lower() == "true":
-                                        print(json.dumps({"type": "diagnosis_verdict", "verdict": True}), flush=True)
-                                        completion_msg = "SESSION COMPLETED. I really appreciate that you have taken the time to chat. Goodbye."
-                                        print(json.dumps({"type": "text", "text": completion_msg}), flush=True)
-                                except Exception as fallback_error:
-                                    logger.error(f"Fallback diagnosis evaluation also failed: {fallback_error}")
-
             print(f"🔍 DEBUG: Final role processing - Role: {self.role}, Text length: {len(text)}", flush=True)
             logger.info(f"💬 [add_message] {self.role.upper()} | {self.session_id} | {text[:30]}")
 
