@@ -94,6 +94,7 @@ def chat(main, monkeypatch):  # noqa: F811
         "get_initial_student_query": lambda name: "start",
         "get_student_query": lambda q: q,
         "get_bedrock_llm": lambda **kw: object(),
+        "get_utility_llm": lambda **kw: object(),
         "_get_history_aware_retriever": lambda llm, pid: object(),
         "get_stream_callback_url": lambda: None,
         "connect_to_db": lambda: db,

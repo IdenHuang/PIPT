@@ -51,6 +51,7 @@ def main(monkeypatch):
         "AWS_DEFAULT_REGION": "us-east-1",
         "RDS_PROXY_ENDPOINT": "proxy",
         "BEDROCK_LLM_PARAM": "p1",
+        "BEDROCK_UTILITY_LLM_PARAM": "p1-utility",
         "EMBEDDING_MODEL_PARAM": "p2",
         "TABLE_NAME_PARAM": "p3",
     }.items():
@@ -67,7 +68,7 @@ def main(monkeypatch):
 
     chat = types.ModuleType("helpers.chat")
     chat.get_default_system_prompt = lambda name: f"system prompt for {name}"
-    for name in ("get_bedrock_llm", "get_initial_student_query", "get_student_query", "set_stream_callback_url"):
+    for name in ("get_bedrock_llm", "get_utility_llm", "get_initial_student_query", "get_student_query", "set_stream_callback_url"):
         setattr(chat, name, lambda *a, **kw: None)
     cohere = types.ModuleType("helpers.cohere_embeddings")
     cohere.CohereBedrockEmbeddings = type("CohereBedrockEmbeddings", (), {})
